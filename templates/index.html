@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Panel de Remises - Google Maps</title>
+    <style>
+        html, body, #map {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            font-family: Arial, sans-serif;
+        }
+
+        /* Barra de control */
+        .controls {
+            position: absolute;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 999;
+            background: white;
+            padding: 12px;
+            border-radius: 8px;
+            box-shadow: 0 2px 12px rgba(0,0,0,0.2);
+            width: 85%;
+            max-width: 700px;
+            text-align: center;
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+        #address {
+            padding: 10px;
+            width: 60%;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        #search-btn, #clear-btn {
+            padding: 10px 15px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: bold;
+        }
+        #search-btn {
+            background: #4285F4;
+            color: white;
+        }
+        #search-btn:hover {
+            background: #3367D6;
+        }
+        #clear-btn {
+            background: #EA4335;
+            color: white;
+        }
+        #clear-btn:hover {
+            background: #d3302f;
+        }
+        .last-update {
+            font-size: 12px;
+            color: #555;
+            margin-top: 4px;
+        }
+
+        /* Historial de búsquedas */
+        #historyContainer {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            z-index: 999;
+            background: white;
+            padding: 10px;
+            border-radius: 8px;
+            max-width: 300px;
+            box-shadow: 0 2px 12px rgba(0,0,0,0.2);
+        }
+        .history-btn {
+            display: block;
+            margin: 4px 0;
+            padding: 6px 10px;
+            background: #f0f0f0;
+            border: none;
+            border-radius: 4px;
+            font-size: 12px;
+            cursor: pointer;
+            text-align: left;
+            width: 100%;
+        }
+        .history-btn:hover {
+            background: #e0e0e0;
+        }
+
+        /* Etiquetas sobre el vehículo */
+        .label-container {
+            position: absolute;
+            transform: translate(-50%, -100%);
+            pointer-events: none;
+            text-align: center;
+            width: 100px;
+            font-family: Arial, sans-serif;
+            font-size: 10px;
+            white-space: nowrap;
+        }
+        .plate-label {
+            background: rgba(0, 0, 0, 0.8);
+            color: white;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-weight: bold;
+            font-size: 11px;
+            margin-bottom: 2px;
+        }
+        .speed-label {
+            background: orange;
+            color: white;
+            padding: 2px 5px;
+            border-radius: 3px;
+            font-weight: bold;
+            font-size: 11px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Interfaz principal -->
+    <div class="controls">
+        <input type="text" id="address" placeholder="Ingresa una dirección" />
+        <button id="search-btn" onclick="findClosest()">Buscar unidad más cercana</button>
+        <button id="clear-btn" onclick="clearMap()">Limpiar mapa</button>
+        <div class="last-update" id="last-update">Cargando...</div>
+    </div>
+
+    <!-- Historial de búsquedas -->
+    <div id="historyContainer">
+        <strong>Recientes:</strong><br>
+        <div id="history"></div>
+    </div>
+
+    <div id="map"></div>
+
+    <script>
+        // Variables globales
+        let map;
+        let markers = {};
+        let labels = {};
+        let vehiclesData = {};
+        let driverStatus = {};
+        let destinationMarker = null;
+        let closestMarker = null;
+        let routeLine = null;
+
+        function initMap() {
+            map = new google.maps.Map(document.getElementById("map"), {
+                zoom: 14,
+                center: { lat: -33.74556, lng: -61.96885 },
+                mapId: "DEMO_MAP_ID"
+            });
+
+            loadHistory();
+            loadDriverStatus();
+            updateVehicles();
+            setInterval(updateVehicles, 25000); // Cada 25 segundos
+        }
+
+        async function loadDriverStatus() {
+            try {
+                const response = await fetch('/get_status');
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                driverStatus = await response.json();
+                console.log("✅ Estado de conductores cargado:", driverStatus);
+            } catch (error) {
+                console.error("❌ Error al cargar el estado de los conductores:", error);
+            }
+        }
+
+         // Cargar inicialmente y actualizar cada 30 segundos
+        setInterval(loadDriverStatus, 10000);
+
+        function updateLastUpdate() {
+            const now = new Date();
+            const timeStr = now.toLocaleTimeString('es-AR', { 
+                hour: '2-digit', 
+                minute: '2-digit', 
+                second: '2-digit' 
+            });
+            document.getElementById('last-update').textContent = `Últ. actualización: ${timeStr}`;
+        }
+
+        function updateVehicles() {
+            fetch('/api/vehicles')
+                .then(response => {
+                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                    return response.json();
+                })
+                .then(data => {
+                    if (!Array.isArray(data)) data = [];
+
+                    const seenIds = new Set();
+
+                    data.forEach(vehicle => {
+                        const lat = parseFloat(vehicle.Latitude);
+                        const lng = parseFloat(vehicle.Longitude);
+                        const id = vehicle.GpsIdentif;
+
+                        if (!id || isNaN(lat) || isNaN(lng)) return;
+
+                        const plate = vehicle.UnitPlate || "SIN PLACA";
+                        const speed = vehicle.GpsSpeed || "0";
+                        const ignition = vehicle.Ignition || "0";
+                        const name = vehicle.UnitId || "Sin nombre";
+                        // ✅ Leer el conductor desde la API
+                        const conductor = vehicle.Conductor || "Sin asignar";
+
+                        seenIds.add(id);
+                        // ✅ Guardar el conductor en vehiclesData
+                        vehiclesData[id] = { ...vehicle, name, plate, speed, ignition, conductor };
+
+                        const position = new google.maps.LatLng(lat, lng);
+
+                        if (markers[id]) {
+                            markers[id].position = position;
+
+                            const currentIconUrl = ignition === "1"
+                                ? "https://img.icons8.com/color/48/000000/taxi.png"
+                                : "https://img.icons8.com/office/48/000000/taxi.png";
+
+                            const img = markers[id].content;
+                            if (img && img.src !== currentIconUrl) {
+                                img.src = currentIconUrl;
+                            }
+
+                            markers[id].title = `${name} | Placa: ${plate} | ${speed} km/h`;
+
+                            if (labels[id]) {
+                                labels[id].querySelector('.plate-label').textContent = plate;
+                                labels[id].querySelector('.speed-label').textContent = `${speed} km/h`;
+                                updateLabelPosition(id, position);
+                            }
+                        } else {
+                            const iconUrl = ignition === "1"
+                                ? "https://img.icons8.com/color/48/000000/taxi.png"
+                                : "https://img.icons8.com/office/48/000000/taxi.png";
+
+                            const img = document.createElement('img');
+                            img.src = iconUrl;
+                            img.style.width = '40px';
+                            img.style.height = '40px';
+
+                            const marker = new google.maps.marker.AdvancedMarkerElement({
+                                map: map,
+                                position: position,
+                                title: `${name} | Placa: ${plate} | ${speed} km/h`,
+                                content: img
+                            });
+
+                            const labelDiv = document.createElement('div');
+                            labelDiv.className = 'label-container';
+                            labelDiv.innerHTML = `
+                                <div class="plate-label">${plate}</div>
+                                <div class="speed-label">${speed} km/h</div>
+                            `;
+                            document.body.appendChild(labelDiv);
+
+                            markers[id] = marker;
+                            labels[id] = labelDiv;
+
+                            updateLabelPosition(id, position);
+
+                            const infowindow = new google.maps.InfoWindow({
+                                content: `
+                                    <b>${name}</b><br>
+                                    <b>Conductor:</b> ${conductor}<br>
+                                    <b>Matrícula:</b> ${plate}<br>
+                                    <b>Velocidad:</b> ${speed} km/h<br>
+                                    <b>Estado:</b> ${ignition === "1" ? "En marcha" : "Detenido"}
+                                `
+                            });
+                            marker.addListener("click", () => infowindow.open(map, marker));
+                        }
+                    });
+
+                    for (const id in markers) {
+                        if (!seenIds.has(id)) {
+                            markers[id].map = null;
+                            delete markers[id];
+                            if (labels[id] && labels[id].parentNode) {
+                                labels[id].parentNode.removeChild(labels[id]);
+                                delete labels[id];
+                            }
+                        }
+                    }
+
+                    updateLastUpdate();
+                })
+                .catch(err => {
+                    console.error("❌ [FETCH] ERROR:", err);
+                    const now = new Date();
+                    const timeStr = now.toLocaleTimeString('es-AR', { 
+                        hour: '2-digit', 
+                        minute: '2-digit' 
+                    });
+                    document.getElementById('last-update').textContent = `Últ. intento: ${timeStr} (reintentando...)`;
+                });
+        }
+
+        function updateLabelPosition(id, position) {
+            if (!labels[id] || !map) return;
+            const projection = map.getProjection();
+            if (!projection) return;
+
+            try {
+                const point = projection.fromLatLngToPoint(position);
+                const scale = Math.pow(2, map.getZoom());
+                const x = point.x * scale;
+                const y = point.y * scale;
+
+                labels[id].style.left = `${x}px`;
+                labels[id].style.top = `${y}px`;
+            } catch (e) {
+                console.warn("No se pudo posicionar etiqueta:", e);
+            }
+        }
+
+        // 🔔 Sonido al encontrar el más cercano
+        function playSound() {
+            const audio = new Audio('https://www.soundjay.com/misc/sounds/bell-ringing-05.mp3');
+            audio.play().catch(e => console.log("🔊 Sonido bloqueado (navegador)"));
+        }
+
+        // 📌 Guardar en historial
+        function saveToHistory(address) {
+            let history = JSON.parse(localStorage.getItem('searchHistory') || '[]');
+            history = history.filter(addr => addr !== address);
+            history.unshift(address);
+            history = history.slice(0, 5);
+            localStorage.setItem('searchHistory', JSON.stringify(history));
+            loadHistory();
+        }
+
+        // 📌 Cargar historial
+        function loadHistory() {
+            const history = JSON.parse(localStorage.getItem('searchHistory') || '[]');
+            const container = document.getElementById('history');
+            container.innerHTML = '';
+            history.forEach(addr => {
+                const btn = document.createElement('button');
+                btn.className = 'history-btn';
+                btn.textContent = addr;
+                btn.onclick = () => {
+                    document.getElementById('address').value = addr;
+                    findClosest();
+                };
+                container.appendChild(btn);
+            });
+        }
+
+        function findClosest() {
+            const address = document.getElementById('address').value.trim();
+            if (!address) return alert("Ingresa una dirección");
+
+            saveToHistory(address);
+            clearMap();
+
+            const geocoder = new google.maps.Geocoder();
+            geocoder.geocode({ address }, (results, status) => {
+                if (status !== "OK") return alert("Dirección no encontrada: " + status);
+
+                const location = results[0].geometry.location;
+
+                destinationMarker = new google.maps.marker.AdvancedMarkerElement({
+                    map: map,
+                    position: location,
+                    title: "Destino",
+                    content: (() => {
+                        const div = document.createElement('div');
+                        div.textContent = '📍';
+                        div.style.fontSize = '30px';
+                        return div;
+                    })()
+                });
+
+                const activeMarkers = Object.values(markers).filter((_, i) => {
+                    const id = Object.keys(markers)[i];
+                    const vehicle = vehiclesData[id];
+                    if (!vehicle || vehicle.Ignition !== "1") return false;
+                    const unidad = vehicle.name;
+                    if (!unidad) return false;
+                    const estado = driverStatus[unidad]?.estado;
+                    return estado === "libre";
+                });
+
+                if (activeMarkers.length === 0) {
+                    alert("⚠️ No hay vehículos en marcha disponibles.");
+                    map.setCenter(location);
+                    map.setZoom(15);
+                    return;
+                }
+
+                let minDist = Infinity;
+                let closestPos = null;
+                let closestVehicle = null;
+
+                activeMarkers.forEach(m => {
+                    const d = google.maps.geometry.spherical.computeDistanceBetween(m.position, location);
+                    if (d < minDist) {
+                        minDist = d;
+                        closestPos = m.position;
+                        closestVehicle = m;
+                    }
+                });
+
+                if (closestPos) {
+                    closestMarker = new google.maps.marker.AdvancedMarkerElement({
+                        map: map,
+                        position: closestPos,
+                        title: "Más cercano",
+                        content: (() => {
+                            const div = document.createElement('div');
+                            div.textContent = '🎯';
+                            div.style.fontSize = '30px';
+                            div.style.color = 'yellow';
+                            div.style.textShadow = '0 0 5px black';
+                            return div;
+                        })()
+                    });
+
+                    routeLine = new google.maps.Polyline({
+                        path: [closestPos, location],
+                        geodesic: true,
+                        strokeColor: "#FF5722",
+                        strokeOpacity: 0.8,
+                        strokeWeight: 5,
+                        map: map
+                    });
+
+                    const bounds = new google.maps.LatLngBounds();
+                    bounds.extend(closestPos);
+                    bounds.extend(location);
+                    map.fitBounds(bounds);
+                    if (map.getZoom() > 15) map.setZoom(15);
+
+                    // 🔔 Sonido
+                    playSound();
+
+                    // ✅ Obtener ID del vehículo más cercano
+                    const id = Object.keys(markers)[Object.values(markers).indexOf(closestVehicle)];
+                    const vehicle = vehiclesData[id];
+                    const nombreUnidad = vehicle.name || "Sin nombre";
+                    const conductor = vehicle.conductor || "Sin asignar";
+
+                    // ✅ Alert con nombre del activo y conductor
+                    alert(`✅ Unidad más cercana encontrada:\n\n🚗 Unidad: ${nombreUnidad}\n👷 Conductor: ${conductor}\n📍 Distancia mínima`);
+
+                    // Opcional: Enviar por WhatsApp
+                    // sendToDriver(nombreUnidad, vehicle.plate, conductor, location.lat(), location.lng());
+                }
+            });
+        }
+
+        function clearMap() {
+            if (destinationMarker) destinationMarker.map = null;
+            if (closestMarker) closestMarker.map = null;
+            if (routeLine) routeLine.setMap(null);
+            destinationMarker = null;
+            closestMarker = null;
+            routeLine = null;
+        }
+
+        // Buscar con Enter
+        document.getElementById('address').addEventListener('keypress', e => {
+            if (e.key === 'Enter') findClosest();
+        });
+    </script>
+
+    <!-- Cargar Google Maps con la biblioteca 'marker' -->
+    <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDyDWJ7zi66EkQl26tkrI8pPgow_30co8E&libraries=marker,geometry&callback=initMap" async defer></script>
+</body>
+</html>

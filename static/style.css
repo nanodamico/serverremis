@@ -1,0 +1,91 @@
+/* style.css - Estilos para el Panel de Remises */
+
+/* Fondo y tipografía general */
+body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background-color: #f4f6f9;
+    color: #333;
+}
+
+/* Título principal */
+h2 {
+    color: #1a5276;
+    margin-bottom: 1.5rem;
+    border-bottom: 2px solid #ddd;
+    padding-bottom: 0.5rem;
+}
+
+/* Mapa */
+#map {
+    border: 1px solid #ccc;
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    margin-bottom: 1.5rem;
+}
+
+/* Lista de vehículos */
+.vehicle-list {
+    border: 1px solid #e0e0e0;
+    border-radius: 8px;
+    padding: 0;
+    margin-bottom: 1rem;
+}
+
+.list-group-item {
+    border-left: none;
+    border-right: none;
+    transition: background-color 0.2s;
+}
+
+.list-group-item:hover {
+    background-color: #f8f9fa;
+}
+
+/* Estado del vehículo */
+.online {
+    color: #27ae60;
+    font-weight: 500;
+}
+
+.offline {
+    color: #c0392b;
+    font-style: italic;
+}
+
+/* Botones */
+.btn-primary {
+    background-color: #2980b9;
+    border: none;
+    font-weight: bold;
+}
+
+.btn-primary:hover {
+    background-color: #1f638c;
+}
+
+/* Input de búsqueda */
+#address {
+    border-radius: 6px 0 0 6px;
+}
+
+/* Marcadores personalizados (usados en JS) */
+.custom-marker {
+    text-align: center;
+    line-height: 24px;
+    font-weight: bold;
+    font-size: 12px;
+    border: 2px solid white;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+    h2 {
+        font-size: 1.5rem;
+    }
+    #map {
+        height: 60vh;
+    }
+    .container {
+        padding: 10px;
+    }
+}
